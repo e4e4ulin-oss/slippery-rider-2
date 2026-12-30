@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Мыльный всадник — AR Физика</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --glass: rgba(15, 23, 42, 0.52);
+      --glass-border: rgba(255, 255, 255, 0.22);
+      --accent: #38bdf8;
+      --danger: #f43f5e;
+      --success: #34d399;
+      --warn: #fbbf24;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1320;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      color: #fff;
+      touch-action: none;
+    }
+
+    /* Живой фон камеры + запасной боке-фон */
+    #cameraVideo {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      opacity: 0;
+      transition: opacity 0.6s ease;
+      transform: scale(1.02);
+    }
+    #cameraVideo.active {
+      opacity: 1;
+    }
+
+    #fallbackBg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background:
+        radial-gradient(circle at 22% 18%, rgba(56, 189, 248, 0.35), transparent 45%),
+        radial-gradient(circle at 80% 30%, rgba(14, 165, 233, 0.25), transparent 42%),
+        radial-gradient(circle at 50% 80%, rgba(20, 184, 166, 0.22), transparent 50%),
+        linear-gradient(160deg, #0f172a 0%, #1e293b 50%, #0b192c 100%);
+      transition: opacity 0.6s ease;
+    }
+    #fallbackBg.hidden { opacity: 0; }
+
+    /* Лёгкое размытие-виньетка для читаемости интерфейса */
+    .vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 55%, transparent 45%, rgba(0,0,0,0.48) 100%);
+    }
+
+    /* Игровой canvas: рука, мыло, вода, капли, пена */
+    #gameCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      display: block;
+    }
+
+    /* Верхний указатель направления */
+    #directionHud {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 18px;
+      background: var(--glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border);
+      border-radius: 22px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.28);
+      pointer-events: none;
+      min-width: 210px;
+      justify-content: center;
+    }
+
+    #arrowIcon {
+      width: 34px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      font-weight: 800;
+      color: #7dd3fc;
+      text-shadow: 0 0 14px rgba(56, 189, 248, 0.85);
+      transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.2s;
+    }
+
+    .dir-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.15;
+    }
+    .dir-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .dir-sub {
+      font-size: 11px;
+      color: rgba(255,255,255,0.72);
+    }
+
+    /* Мини-карта слева */
+    #miniMapCard {
+      position: fixed;
+      left: max(12px, env(safe-area-inset-left));
+      top: calc(max(12px, env(safe-area-inset-top)) + 74px);
+      z-index: 10;
+      width: 118px;
+      padding: 10px;
+      background: var(--glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border);
+      border-radius: 20px;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.25);
+      pointer-events: none;
+    }
+    #miniMapCard h4 {
+      margin: 0 0 6px;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: rgba(255,255,255,0.75);
+      display: flex;
+      justify-content: space-between;
+    }
+    #mapSvg {
+      width: 100%;
+      height: 132px;
+      display: block;
+    }
+    #checkpointName {
+      margin-top: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #bae6fd;
+      text-align: center;
+      line-height: 1.2;
+    }
+
+    /* Правая верхняя панель статуса */
+    #statusBar {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      top: calc(max(12px, env(safe-area-inset-top)) + 74px);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-end;
+    }
+
+    .pill {
+      padding: 7px 12px;
+      background: var(--glass);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
+      border-radius: 16px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.2);
+    }
+
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 1px solid var(--glass-border);
+      background: var(--glass);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      color: #fff;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .icon-btn:active { transform: scale(0.92); }
+
+    /* Индикатор сцепления / влажности и угла наклона внизу */
+    #bottomHud {
+      position: fixed;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      width: min(92vw, 360px);
+      padding: 10px 14px;
+      background: var(--glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border);
+      border-radius: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .progress-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: rgba(255,255,255,0.8);
+      font-weight: 600;
+    }
+    .bar-bg {
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.16);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #38bdf8, #34d399);
+      transition: width 0.12s linear;
+    }
+    #debugSensor {
+      font-size: 10px;
+      color: rgba(255,255,255,0.6);
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Оверлеи (Старт / Финиш / Падение) */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(6, 12, 24, 0.58);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: opacity 0.3s ease;
+    }
+    .overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .card {
+      width: min(100%, 360px);
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 28px;
+      padding: 26px 22px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+    }
+    .card h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      letter-spacing: -0.4px;
+    }
+    .card p {
+      margin: 0 0 18px;
+      font-size: 14px;
+      line-height: 1.45;
+      color: rgba(255,255,255,0.82);
+    }
+    .primary-btn {
+      width: 100%;
+      border: none;
+      border-radius: 18px;
+      padding: 15px 18px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #061423;
+      background: linear-gradient(135deg, #7dd3fc 0%, #38bdf8 55%, #34d399 100%);
+      box-shadow: 0 10px 26px rgba(56, 189, 248, 0.42);
+      cursor: pointer;
+    }
+    .primary-btn:active { transform: scale(0.97); }
+    .secondary-btn {
+      margin-top: 10px;
+      width: 100%;
+      border: 1px solid rgba(255,255,255,0.25);
+      border-radius: 16px;
+      padding: 12px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #e2e8f0;
+      background: rgba(255,255,255,0.08);
+      cursor: pointer;
+    }
+    .hint-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+    .chip {
+      font-size: 11px;
+      padding: 5px 10px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.16);
+      color: #dbeafe;
+    }
+  </style>
+</head>
+<body>
+  <video id="cameraVideo" autoplay playsinline muted></video>
+  <div id="fallbackBg"></div>
+  <div class="vignette"></div>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Верхний HUD: стрелка направления -->
+  <div id="directionHud">
+    <div id="arrowIcon">↑</div>
+    <div class="dir-text">
+      <div class="dir-title" id="dirTitle">Идите прямо</div>
+      <div class="dir-sub" id="dirSub">Держите ладонь ровно</div>
+    </div>
+  </div>
+
+  <!-- Мини-карта слева -->
+  <div id="miniMapCard">
+    <h4><span>МАРШРУТ</span><span id="stepCounter">1/5</span></h4>
+    <svg id="mapSvg" viewBox="0 0 100 120">
+      <path d="M50 106 L50 74 L24 74 L24 38 L72 38 L72 14" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path id="mapProgressPath" d="M50 106 L50 74 L24 74 L24 38 L72 38 L72 14" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="220" stroke-dashoffset="220"/>
+      <circle cx="50" cy="106" r="4.5" fill="#34d399"/>
+      <circle cx="50" cy="74" r="3.5" fill="#94a3b8"/>
+      <circle cx="24" cy="74" r="3.5" fill="#94a3b8"/>
+      <circle cx="24" cy="38" r="3.5" fill="#94a3b8"/>
+      <circle cx="72" cy="38" r="3.5" fill="#94a3b8"/>
+      <circle cx="72" cy="14" r="5" fill="#fbbf24"/>
+      <circle id="mapPlayerDot" cx="50" cy="106" r="5.5" fill="#fff" stroke="#38bdf8" stroke-width="2.5"/>
+    </svg>
+    <div id="checkpointName">Старт: Душ</div>
+  </div>
+
+  <!-- Правые кнопки -->
+  <div id="statusBar">
+    <div class="pill">⏱ <span id="timerText">0.0 с</span></div>
+    <button class="icon-btn" id="calibrateBtn" title="Откалибровать ноль">⊕</button>
+    <button class="icon-btn" id="soundBtn" title="Звук">🔊</button>
+  </div>
+
+  <!-- Нижний HUD -->
+  <div id="bottomHud">
+    <div class="progress-row">
+      <span>Путь до финиша</span>
+      <span id="progressPct">0%</span>
+    </div>
+    <div class="bar-bg"><div class="bar-fill" id="progressBar"></div></div>
+    <div id="debugSensor">Датчик: ожидание… | Нажмите «Старт»</div>
+  </div>
+
+  <!-- Стартовый экран -->
+  <div class="overlay" id="startOverlay">
+    <div class="card">
+      <h1>🧼 Мыльный всадник</h1>
+      <p>Пронесите скользкое мыло в мокрой ладони по маршруту. Ладонь имеет 3D-рельеф — ямка в центре слегка держит мыло, но стоит переборщить с наклоном, и оно выскользнет!</p>
+      <div class="hint-chips">
+        <span class="chip">📷 Задняя камера</span>
+        <span class="chip">🧭 Гироскоп / Тач</span>
+        <span class="chip">💧 Физика скольжения</span>
+      </div>
+      <button class="primary-btn" id="startBtn">Старт (Камера + Гироскоп)</button>
+      <button class="secondary-btn" id="startNoCamBtn">Играть без камеры (Пальцем / Мышью)</button>
+    </div>
+  </div>
+
+  <!-- Экран проигрыша / победы -->
+  <div class="overlay hidden" id="endOverlay">
+    <div class="card">
+      <h1 id="endTitle">Мыло выскользнуло!</h1>
+      <p id="endDesc">Плюх! Попробуйте держать ладонь мягче на поворотах.</p>
+      <button class="primary-btn" id="retryBtn">Ещё раз</button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) {
+        try {
+          tg.ready();
+          tg.expand();
+        } catch (e) {}
+      }
+
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+      const video = document.getElementById('cameraVideo');
+      const fallbackBg = document.getElementById('fallbackBg');
+
+      const startOverlay = document.getElementById('startOverlay');
+      const endOverlay = document.getElementById('endOverlay');
+      const endTitle = document.getElementById('endTitle');
+      const endDesc = document.getElementById('endDesc');
+      const startBtn = document.getElementById('startBtn');
+      const startNoCamBtn = document.getElementById('startNoCamBtn');
+      const retryBtn = document.getElementById('retryBtn');
+      const calibrateBtn = document.getElementById('calibrateBtn');
+      const soundBtn = document.getElementById('soundBtn');
+
+      const arrowIcon = document.getElementById('arrowIcon');
+      const dirTitle = document.getElementById('dirTitle');
+      const dirSub = document.getElementById('dirSub');
+      const stepCounter = document.getElementById('stepCounter');
+      const checkpointName = document.getElementById('checkpointName');
+      const mapProgressPath = document.getElementById('mapProgressPath');
+      const mapPlayerDot = document.getElementById('mapPlayerDot');
+      const timerText = document.getElementById('timerText');
+      const progressPct = document.getElementById('progressPct');
+      const progressBar = document.getElementById('progressBar');
+      const debugSensor = document.getElementById('debugSensor');
+
+      // Размеры и масштаб
+      let W = 0, H = 0, dpr = 1;
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = window.innerWidth;
+        H = window.innerHeight;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      // Web Audio для всплеска и пузырьков
+      let soundOn = true;
+      let audioCtx = null;
+      function ensureAudio() {
+        if (!soundOn) return null;
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) audioCtx = new AC();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+      function playBubble(freq = 520, gainVal = 0.04) {
+        const ac = ensureAudio();
+        if (!ac) return;
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, ac.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.9, ac.currentTime + 0.08);
+        g.gain.setValueAtTime(gainVal, ac.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.09);
+        osc.connect(g);
+        g.connect(ac.destination);
+        osc.start();
+        osc.stop(ac.currentTime + 0.1);
+      }
+      function playSplash() {
+        const ac = ensureAudio();
+        if (!ac) return;
+        const bufSize = ac.sampleRate * 0.35;
+        const buf = ac.createBuffer(1, bufSize, ac.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufSize, 2.2);
+        }
+        const noise = ac.createBufferSource();
+        noise.buffer = buf;
+        const filter = ac.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1400, ac.currentTime);
+        filter.frequency.exponentialRampToValueAtTime(220, ac.currentTime + 0.32);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.32, ac.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.35);
+        noise.connect(filter);
+        filter.connect(g);
+        g.connect(ac.destination);
+        noise.start();
+      }
+      function playWin() {
+        const ac = ensureAudio();
+        if (!ac) return;
+        [523, 659, 784, 1046].forEach((f, idx) => {
+          const osc = ac.createOscillator();
+          const g = ac.createGain();
+          osc.type = 'triangle';
+          osc.frequency.value = f;
+          const t = ac.currentTime + idx * 0.1;
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.12, t + 0.03);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+          osc.connect(g);
+          g.connect(ac.destination);
+          osc.start(t);
+          osc.stop(t + 0.34);
+        });
+      }
+      function haptic(type = 'light') {
+        if (tg && tg.HapticFeedback) {
+          try {
+            if (type === 'error' || type === 'success') {
+              tg.HapticFeedback.notificationOccurred(type);
+            } else {
+              tg.HapticFeedback.impactOccurred(type);
+            }
+          } catch (e) {}
+        }
+      }
+
+      soundBtn.addEventListener('click', () => {
+        soundOn = !soundOn;
+        soundBtn.textContent = soundOn ? '🔊' : '🔇';
+      });
+
+      // Маршрут по точкам (синхронно с SVG)
+      const route = [
+        { x: 50, y: 106, name: 'Старт: Душ', arrow: '↑', rot: 0, title: 'Идите прямо', sub: 'Держите ладонь ровно', forceX: 0, forceY: 0, len: 32 },
+        { x: 50, y: 74,  name: 'Коридор',    arrow: '←', rot: 0, title: 'Поворот налево', sub: 'Инерция тянет мыло вправо!', forceX: 1.85, forceY: -0.25, len: 26 },
+        { x: 24, y: 74,  name: 'Угол ванной',arrow: '↑', rot: 0, title: 'Ускоряйтесь прямо', sub: 'Компенсируйте качку', forceX: 0.25, forceY: 1.15, len: 36 },
+        { x: 24, y: 38,  name: 'Умывальник', arrow: '→', rot: 0, title: 'Резко направо!', sub: 'Мыло скользит влево', forceX: -2.05, forceY: -0.2, len: 48 },
+        { x: 72, y: 38,  name: 'Финишная прямая', arrow: '↑', rot: 0, title: 'Почти у цели!', sub: 'Не уроните в конце', forceX: 0.1, forceY: 0.9, len: 24 },
+        { x: 72, y: 14,  name: 'Финиш: Полотенце', arrow: '🏁', rot: 0, title: 'Финиш!', sub: 'Мыло спасено', forceX: 0, forceY: 0, len: 0 }
+      ];
+      const totalRouteTime = 26.0; // секунд до финиша
+
+      // Состояние игры
+      let playing = false;
+      let state = 'idle'; // idle | playing | falling | won
+      let elapsed = 0;
+      let lastTs = 0;
+      let sensorSource = 'Ожидание';
+
+      // Датчики (углы в градусах, сглаженные)
+      let rawBeta = 0, rawGamma = 0;
+      let zeroBeta = 0, zeroGamma = 0;
+      let tiltX = 0, tiltY = 0; // нормализованный наклон [-1..1]
+      let targetTiltX = 0, targetTiltY = 0;
+      let handTiltX = 0, handTiltY = 0; // визуальный и физический угол ладони
+
+      // Линейное ускорение с телефона (тряска при ходьбе)
+      let phoneShakeX = 0, phoneShakeY = 0;
+
+      // Тач / мышь
+      let pointerActive = false;
+      let pointerStartX = 0, pointerStartY = 0;
+      const keys = {};
+
+      // Физика мыла в локальных координатах ладони (нормализовано: центр 0,0, край ~1.0)
+      const soap = {
+        x: 0, y: 0,
+        vx: 0, vy: 0,
+        angle: -0.2,
+        angVel: 0,
+        z: 0, vz: 0, // для анимации падения
+        scale: 1,
+        wetness: 0.94, // 0..1 — очень мокрое и скользкое
+        slideSoundCd: 0
+      };
+
+      // Частицы пены, капель воды и блесков
+      const bubbles = [];
+      const trail = [];
+      const waterDrops = [];
+
+      // Генерация постоянных капель воды на ладони
+      for (let i = 0; i < 18; i++) {
+        waterDrops.push({
+          x: (Math.random() - 0.5) * 1.35,
+          y: (Math.random() - 0.5) * 1.25,
+          r: 2 + Math.random() * 4.5,
+          phase: Math.random() * Math.PI * 2,
+          speed: 0.6 + Math.random() * 1.2
+        });
+      }
+
+      // Форма анатомической чаши ладони (расстояние до края)
+      // Возвращает <= 1 если мыло ещё на ладони, > 1 если выскользнуло
+      function getPalmBoundary(x, y) {
+        // Центр ладони слегка вытянут вертикально, у пальцев шире, у запястья уже
+        const wy = y < 0 ? 1.0 + y * 0.12 : 1.0 - y * 0.22;
+        const rx = 0.86 * Math.max(0.55, wy);
+        const ry = 0.98;
+        // Смещение под большой палец слева
+        const thumbShift = (x < -0.2 && y > -0.2 && y < 0.6) ? 0.14 : 0;
+        const nx = x / (rx + thumbShift);
+        const ny = y / ry;
+        return Math.sqrt(nx * nx + ny * ny);
+      }
+
+      // Градиент 3D-рельефа ладони (вогнутая ямка в центре + складки)
+      function getPalmSlope(x, y) {
+        const r2 = x * x + y * y;
+        // Вогнутость в центре: притягивает к (0,0) слабой силой, на краях выталкивает вниз
+        let gx = -x * 0.55 * (1 - 0.35 * r2);
+        let gy = -y * 0.48 * (1 - 0.35 * r2);
+
+        // Когда мыло переваливает за ~0.68 радиуса, край ладони скруглён вниз — оно резко соскальзывает!
+        const r = getPalmBoundary(x, y);
+        if (r > 0.66) {
+          const edgePush = Math.pow((r - 0.66) / 0.34, 1.7) * 2.6;
+          gx += (x / (r + 0.001)) * edgePush;
+          gy += (y / (r + 0.001)) * edgePush;
+        }
+        return { gx, gy, r };
+      }
+
+      // Сброс игры
+      function resetGame() {
+        elapsed = 0;
+        state = 'playing';
+        playing = true;
+        soap.x = 0; soap.y = 0;
+        soap.vx = 0; soap.vy = 0;
+        soap.angle = -0.18;
+        soap.angVel = 0;
+        soap.z = 0; soap.vz = 0;
+        soap.scale = 1;
+        soap.wetness = 0.94;
+        bubbles.length = 0;
+        trail.length = 0;
+        endOverlay.classList.add('hidden');
+        updateMapUI(0);
+        lastTs = performance.now();
+        requestAnimationFrame(loop);
+      }
+
+      function calibrate() {
+        zeroBeta = rawBeta;
+        zeroGamma = rawGamma;
+        haptic('medium');
+        debugSensor.textContent = `Откалибровано! (${sensorSource})`;
+      }
+      calibrateBtn.addEventListener('click', calibrate);
+
+      // Подключение задней камеры
+      async function startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          return false;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+          });
+          video.srcObject = stream;
+          await video.play();
+          video.classList.add('active');
+          fallbackBg.classList.add('hidden');
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      // Подключение всех возможных источников гироскопа (Chrome Android / iOS Safari / TG)
+      let sensorsAttached = false;
+      async function startSensors() {
+        if (sensorsAttached) return;
+        sensorsAttached = true;
+
+        // 1. iOS 13+ явный запрос прав
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          try {
+            const res = await DeviceOrientationEvent.requestPermission();
+            if (res === 'granted') {
+              attachWindowSensors();
+            }
+          } catch (e) {}
+        } else {
+          attachWindowSensors();
+        }
+
+        // 2. Telegram WebApp DeviceOrientation (если открыто в ТГ)
+        if (tg && tg.DeviceOrientation && typeof tg.DeviceOrientation.start === 'function') {
+          try {
+            tg.DeviceOrientation.start({ refresh_rate: 40, need_absolute: false }, (started) => {
+              if (started) {
+                sensorSource = 'TG Гироскоп';
+                tg.onEvent('deviceOrientationChanged', () => {
+                  const d = tg.DeviceOrientation;
+                  if (d && typeof d.beta === 'number' && typeof d.gamma === 'number') {
+                    // В Telegram beta/gamma часто в радианах
+                    const b = Math.abs(d.beta) <= Math.PI * 1.1 ? d.beta * (180 / Math.PI) : d.beta;
+                    const g = Math.abs(d.gamma) <= Math.PI * 1.1 ? d.gamma * (180 / Math.PI) : d.gamma;
+                    onOrientation(b, g, 'TG Гироскоп');
+                  }
+                });
+              }
+            });
+          } catch (e) {}
+        }
+      }
+
+      function attachWindowSensors() {
+        // Обычное orientation (лучше всего работает в Chrome на Android)
+        window.addEventListener('deviceorientation', (e) => {
+          if (e.beta === null && e.gamma === null) return;
+          onOrientation(e.beta || 0, e.gamma || 0, 'Гироскоп');
+        }, true);
+
+        // Резервный absolute
+        window.addEventListener('deviceorientationabsolute', (e) => {
+          if (sensorSource === 'Гироскоп' || sensorSource === 'TG Гироскоп') return;
+          if (e.beta === null && e.gamma === null) return;
+          onOrientation(e.beta || 0, e.gamma || 0, 'Гироскоп (Abs)');
+        }, true);
+
+        // Ускорение для реалистичного «барахтанья» при ходьбе
+        window.addEventListener('devicemotion', (e) => {
+          const acc = e.acceleration || e.accelerationIncludingGravity;
+          if (!acc) return;
+          const ax = (acc.x || 0);
+          const ay = (acc.y || 0);
+          phoneShakeX = Math.max(-2.5, Math.min(2.5, ax * 0.14));
+          phoneShakeY = Math.max(-2.5, Math.min(2.5, -ay * 0.14));
+        }, true);
+      }
+
+      let hasFirstGyro = false;
+      function onOrientation(beta, gamma, label) {
+        rawBeta = beta;
+        rawGamma = gamma;
+        if (!hasFirstGyro) {
+          zeroBeta = beta;
+          zeroGamma = gamma;
+          hasFirstGyro = true;
+        }
+        sensorSource = label;
+        if (!pointerActive) {
+          // Диапазон +-26 градусов = полный наклон ладони
+          targetTiltX = Math.max(-1.25, Math.min(1.25, (gamma - zeroGamma) / 26));
+          targetTiltY = Math.max(-1.25, Math.min(1.25, (beta - zeroBeta) / 26));
+        }
+      }
+
+      // Тач / мышь управление (прямое наклонение ладони пальцем)
+      canvas.addEventListener('pointerdown', (e) => {
+        if (state !== 'playing') return;
+        pointerActive = true;
+        pointerStartX = e.clientX;
+        pointerStartY = e.clientY;
+        if (sensorSource === 'Ожидание') sensorSource = 'Палец / Мышь';
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (!pointerActive || state !== 'playing') return;
+        const dx = (e.clientX - pointerStartX) / Math.min(W, 240);
+        const dy = (e.clientY - pointerStartY) / Math.min(H, 240);
+        targetTiltX = Math.max(-1.2, Math.min(1.2, dx * 1.9));
+        targetTiltY = Math.max(-1.2, Math.min(1.2, dy * 1.9));
+      });
+      window.addEventListener('pointerup', () => {
+        pointerActive = false;
+        if (sensorSource === 'Палец / Мышь') {
+          targetTiltX = 0;
+          targetTiltY = 0;
+        }
+      });
+
+      // Клавиатура (WASD / стрелки)
+      window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+      // Старт кнопок
+      async function begin(withCamera) {
+        ensureAudio();
+        startOverlay.classList.add('hidden');
+        await startSensors();
+        if (withCamera) {
+          await startCamera();
+        }
+        resetGame();
+      }
+      startBtn.addEventListener('click', () => begin(true));
+      startNoCamBtn.addEventListener('click', () => begin(false));
+      retryBtn.addEventListener('click', () => resetGame());
+
+      // Обновление мини-карты и стрелок
+      function updateMapUI(progress) {
+        const clamped = Math.max(0, Math.min(1, progress));
+        const pct = Math.round(clamped * 100);
+        progressPct.textContent = `${pct}%`;
+        progressBar.style.width = `${pct}%`;
+        timerText.textContent = `${elapsed.toFixed(1)} с`;
+
+        // Длина пути для dashoffset
+        const totalLen = 220;
+        mapProgressPath.style.strokeDashoffset = `${totalLen * (1 - clamped)}`;
+
+        // Определяем текущий сегмент
+        const segFloat = clamped * (route.length - 1);
+        const idx = Math.min(route.length - 2, Math.floor(segFloat));
+        const frac = segFloat - idx;
+        const a = route[idx];
+        const b = route[idx + 1];
+
+        const px = a.x + (b.x - a.x) * frac;
+        const py = a.y + (b.y - a.y) * frac;
+        mapPlayerDot.setAttribute('cx', px.toFixed(1));
+        mapPlayerDot.setAttribute('cy', py.toFixed(1));
+
+        stepCounter.textContent = `${idx + 1}/${route.length - 1}`;
+        checkpointName.textContent = a.name;
+        arrowIcon.textContent = a.arrow;
+        dirTitle.textContent = a.title;
+        dirSub.textContent = a.sub;
+
+        return a;
+      }
+
+      // Главный игровой цикл с суб-шагами физики
+      function loop(ts) {
+        if (!playing) return;
+        const rawDt = (ts - lastTs) / 1000;
+        lastTs = ts;
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+        // Клавиатура переопределяет цель
+        let kbX = 0, kbY = 0;
+        if (keys.ArrowLeft || keys.KeyA) kbX -= 1;
+        if (keys.ArrowRight || keys.KeyD) kbX += 1;
+        if (keys.ArrowUp || keys.KeyW) kbY -= 1;
+        if (keys.ArrowDown || keys.KeyS) kbY += 1;
+        if (kbX !== 0 || kbY !== 0) {
+          sensorSource = 'Клавиатура';
+          targetTiltX = kbX * 0.9;
+          targetTiltY = kbY * 0.9;
+        }
+
+        // Плавная интерполяция угла ладони
+        const smooth = 1 - Math.exp(-dt * 12);
+        tiltX += (targetTiltX - tiltX) * smooth;
+        tiltY += (targetTiltY - tiltY) * smooth;
+        handTiltX += (tiltX - handTiltX) * smooth;
+        handTiltY += (tiltY - handTiltY) * smooth;
+
+        if (state === 'playing') {
+          elapsed += dt;
+          const progress = elapsed / totalRouteTime;
+          const seg = updateMapUI(progress);
+
+          if (progress >= 1) {
+            state = 'won';
+            playing = false;
+            playWin();
+            haptic('success');
+            endTitle.textContent = '🎉 Победа!';
+            endDesc.textContent = `Вы донесли мокрое мыло до полотенца за ${elapsed.toFixed(1)} с!`;
+            endOverlay.classList.remove('hidden');
+            drawScene();
+            return;
+          }
+
+          // Физика с 3 суб-шагами для высокой точности скольжения
+          const subSteps = 3;
+          const sdt = dt / subSteps;
+          for (let s = 0; s < subSteps; s++) {
+            stepSoapPhysics(sdt, seg, elapsed);
+          }
+
+          debugSensor.textContent = `${sensorSource} | X: ${(handTiltX * 26).toFixed(0)}° Y: ${(handTiltY * 26).toFixed(0)}° | V: ${Math.hypot(soap.vx, soap.vy).toFixed(2)}`;
+        } else if (state === 'falling') {
+          // Анимация падения мыла за край ладони
+          soap.z += soap.vz * dt;
+          soap.vz += 5.2 * dt;
+          soap.x += soap.vx * dt * 0.85;
+          soap.y += soap.vy * dt * 0.85;
+          soap.angle += soap.angVel * dt;
+          soap.scale = Math.max(0.28, 1 - soap.z * 0.38);
+
+          if (soap.z > 2.2) {
+            playing = false;
+            endTitle.textContent = '💦 Мыло выскользнуло!';
+            endDesc.textContent = `Вы продержались ${elapsed.toFixed(1)} с. Попробуйте мягче ловить центр ладони.`;
+            endOverlay.classList.remove('hidden');
+            drawScene();
+            return;
+          }
+        }
+
+        updateParticles(dt);
+        drawScene();
+        requestAnimationFrame(loop);
+      }
+
+      function stepSoapPhysics(dt, seg, t) {
+        // 1. Гравитация от наклона ладони (главная сила)
+        const gravStrength = 2.85;
+        let ax = Math.sin(handTiltX * 0.85) * gravStrength;
+        let ay = Math.sin(handTiltY * 0.85) * gravStrength;
+
+        // 2. Инерция от ходьбы и поворотов по маршруту (живое «барахтанье»)
+        const walkBobX = Math.sin(t * 4.4) * 0.24 + Math.sin(t * 7.8) * 0.1;
+        const walkBobY = Math.cos(t * 8.8) * 0.18;
+        ax += seg.forceX * 0.22 + walkBobX + phoneShakeX * 0.5;
+        ay += seg.forceY * 0.18 + walkBobY + phoneShakeY * 0.5;
+
+        // 3. 3D-рельеф ладони (центральная ложбинка слегка удерживает, край — скидывает)
+        const slope = getPalmSlope(soap.x, soap.y);
+        ax += slope.gx * 0.72;
+        ay += slope.gy * 0.72;
+
+        // 4. Нелинейное гидродинамическое трение (мокрый аквапланинг!)
+        // На маленькой скорости вода «прилипает» чуть сильнее, на большой — мыло летит как по льду
+        const speed = Math.hypot(soap.vx, soap.vy);
+        const stiction = speed < 0.16 ? 2.1 : 0.72; // низкое вязкое трение при скольжении
+        const drag = (stiction + speed * 0.45) * (1.28 - soap.wetness * 0.65);
+
+        soap.vx += (ax - soap.vx * drag) * dt;
+        soap.vy += (ay - soap.vy * drag) * dt;
+
+        // 5. Обновление позиции и реалистичное вращение от бокового сноса
+        soap.x += soap.vx * dt;
+        soap.y += soap.vy * dt;
+
+        // Крутящий момент при скольжении по влажной коже
+        const targetAngVel = (soap.vx * slope.gy - soap.vy * slope.gx) * 1.65 + soap.vx * 0.85;
+        soap.angVel += (targetAngVel - soap.angVel) * Math.min(1, dt * 4.5);
+        soap.angle += soap.angVel * dt;
+
+        // 6. След из мыльной воды и пузырьки при быстром скольжении
+        soap.slideSoundCd -= dt;
+        if (speed > 0.22) {
+          if (Math.random() < 0.55) {
+            trail.push({
+              x: soap.x + (Math.random() - 0.5) * 0.12,
+              y: soap.y + (Math.random() - 0.5) * 0.12,
+              r: 6 + Math.random() * 10,
+              life: 1
+            });
+          }
+          if (Math.random() < 0.28) {
+            bubbles.push({
+              x: soap.x + (Math.random() - 0.5) * 0.24,
+              y: soap.y + (Math.random() - 0.5) * 0.24,
+              vx: (Math.random() - 0.5) * 0.35 - soap.vx * 0.2,
+              vy: (Math.random() - 0.5) * 0.35 - soap.vy * 0.2,
+              r: 3 + Math.random() * 7,
+              life: 1
+            });
+          }
+          if (soap.slideSoundCd <= 0 && speed > 0.65) {
+            playBubble(380 + speed * 260, 0.02);
+            soap.slideSoundCd = 0.22;
+          }
+        }
+
+        // 7. Проверка срыва за край ладони
+        if (slope.r > 1.03) {
+          state = 'falling';
+          soap.vz = -0.35;
+          soap.angVel += (Math.random() > 0.5 ? 1 : -1) * 4.5;
+          playSplash();
+          haptic('error');
+          for (let i = 0; i < 18; i++) {
+            bubbles.push({
+              x: soap.x,
+              y: soap.y,
+              vx: (Math.random() - 0.5) * 1.9,
+              vy: (Math.random() - 0.5) * 1.9,
+              r: 4 + Math.random() * 10,
+              life: 1
+            });
+          }
+        }
+      }
+
+      function updateParticles(dt) {
+        for (let i = trail.length - 1; i >= 0; i--) {
+          trail[i].life -= dt * 0.9;
+          trail[i].r += dt * 4;
+          if (trail[i].life <= 0) trail.splice(i, 1);
+        }
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+          const b = bubbles[i];
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          b.life -= dt * 1.25;
+          if (b.life <= 0) bubbles.splice(i, 1);
+        }
+      }
+
+      // Отрисовка всей сцены: мокрая ладонь с тенями, капли, пена и объёмное мыло
+      function drawScene() {
+        ctx.clearRect(0, 0, W, H);
+
+        const cx = W * 0.5;
+        const cy = H * 0.58;
+        const baseR = Math.min(W * 0.43, H * 0.34, 210);
+
+        // Визуальный 2.5D-сдвиг и наклон всей ладони
+        ctx.save();
+        ctx.translate(cx + handTiltX * 26, cy + handTiltY * 22);
+        ctx.rotate(handTiltX * 0.14);
+        const sx = 1 - Math.abs(handTiltX) * 0.08;
+        const sy = 1 - Math.abs(handTiltY) * 0.11;
+        ctx.scale(sx, sy);
+
+        // Мягкая тень ладони в пространстве
+        ctx.save();
+        ctx.translate(handTiltX * 14, 26 + handTiltY * 14);
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, baseR * 0.98, baseR * 1.12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Рисуем запястье и предплечье
+        const wristGrad = ctx.createLinearGradient(-baseR * 0.45, baseR * 0.7, baseR * 0.45, baseR * 1.7);
+        wristGrad.addColorStop(0, '#e8b694');
+        wristGrad.addColorStop(0.5, '#f2c8a9');
+        wristGrad.addColorStop(1, '#c9906e');
+        ctx.fillStyle = wristGrad;
+        ctx.beginPath();
+        ctx.roundRect(-baseR * 0.46, baseR * 0.65, baseR * 0.92, baseR * 1.15, 36);
+        ctx.fill();
+
+        // Пальцы (большой, указательный, средний, безымянный, мизинец)
+        const fingers = [
+          { x: -baseR * 0.98, y: baseR * 0.05, w: baseR * 0.34, h: baseR * 0.82, rot: -0.68 },
+          { x: -baseR * 0.54, y: -baseR * 0.92, w: baseR * 0.28, h: baseR * 0.95, rot: -0.14 },
+          { x: -baseR * 0.16, y: -baseR * 1.08, w: baseR * 0.30, h: baseR * 1.06, rot: -0.02 },
+          { x:  baseR * 0.22, y: -baseR * 0.94, w: baseR * 0.28, h: baseR * 0.95, rot:  0.11 },
+          { x:  baseR * 0.56, y: -baseR * 0.64, w: baseR * 0.24, h: baseR * 0.74, rot:  0.26 }
+        ];
+        fingers.forEach((f) => {
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          ctx.rotate(f.rot);
+          const fg = ctx.createLinearGradient(-f.w * 0.5, 0, f.w * 0.5, 0);
+          fg.addColorStop(0, '#d79e7c');
+          fg.addColorStop(0.45, '#f6d2b6');
+          fg.addColorStop(1, '#cf9472');
+          ctx.fillStyle = fg;
+          ctx.beginPath();
+          ctx.roundRect(-f.w * 0.5, -f.h * 0.45, f.w, f.h, f.w * 0.5);
+          ctx.fill();
+
+          // Влажный блик на пальце
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.beginPath();
+          ctx.ellipse(-f.w * 0.12, -f.h * 0.18, f.w * 0.14, f.h * 0.22, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+
+        // Основная чаша ладони
+        const palmGrad = ctx.createRadialGradient(-baseR * 0.12, -baseR * 0.08, baseR * 0.08, 0, 0, baseR * 1.06);
+        palmGrad.addColorStop(0, '#f3c6a8'); // чуть темнее/влажнее ямка? Нет — светлый блик от воды
+        palmGrad.addColorStop(0.42, '#e6ae8c');
+        palmGrad.addColorStop(0.84, '#d39472');
+        palmGrad.addColorStop(1, '#bd7e5e');
+        ctx.fillStyle = palmGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, baseR * 0.06, baseR * 0.88, baseR * 0.96, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Тонкие анатомические линии ладони
+        ctx.strokeStyle = 'rgba(130, 72, 48, 0.28)';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-baseR * 0.48, -baseR * 0.22);
+        ctx.quadraticCurveTo(0, -baseR * 0.06, baseR * 0.52, -baseR * 0.26);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-baseR * 0.56, baseR * 0.16);
+        ctx.quadraticCurveTo(-baseR * 0.05, baseR * 0.08, baseR * 0.46, baseR * 0.34);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-baseR * 0.22, baseR * 0.62);
+        ctx.quadraticCurveTo(baseR * 0.02, baseR * 0.18, -baseR * 0.36, -baseR * 0.18);
+        ctx.stroke();
+
+        // Глянцевая плёнка воды на ладони (переливается при наклоне)
+        const sheenGrad = ctx.createRadialGradient(
+          -handTiltX * baseR * 0.42,
+          -handTiltY * baseR * 0.42,
+          baseR * 0.05,
+          0, 0, baseR * 0.9
+        );
+        sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+        sheenGrad.addColorStop(0.55, 'rgba(186, 230, 253, 0.08)');
+        sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = sheenGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, baseR * 0.06, baseR * 0.84, baseR * 0.92, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Капли воды на коже
+        const timeSec = performance.now() / 1000;
+        waterDrops.forEach((d) => {
+          const dx = d.x * baseR * 0.72 + Math.sin(timeSec * d.speed + d.phase) * 2;
+          const dy = d.y * baseR * 0.72 + handTiltY * 4;
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.55)';
+          ctx.beginPath();
+          ctx.arc(dx, dy, d.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.beginPath();
+          ctx.arc(dx - d.r * 0.3, dy - d.r * 0.3, d.r * 0.32, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // След мыльной пены
+        trail.forEach((tr) => {
+          ctx.fillStyle = `rgba(255, 255, 255, ${tr.life * 0.24})`;
+          ctx.beginPath();
+          ctx.arc(tr.x * baseR, tr.y * baseR, tr.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Объёмная тень под мылом
+        const soapPx = soap.x * baseR;
+        const soapPy = soap.y * baseR;
+        ctx.save();
+        ctx.translate(soapPx + handTiltX * 10 + 4, soapPy + handTiltY * 10 + 12 + soap.z * 26);
+        ctx.rotate(soap.angle);
+        ctx.scale(soap.scale, soap.scale);
+        ctx.fillStyle = `rgba(15, 23, 42, ${Math.max(0.08, 0.28 - soap.z * 0.12)})`;
+        ctx.beginPath();
+        ctx.roundRect(-baseR * 0.30, -baseR * 0.20, baseR * 0.60, baseR * 0.40, baseR * 0.16);
+        ctx.fill();
+        ctx.restore();
+
+        // Само МОКРОЕ МЫЛО
+        ctx.save();
+        ctx.translate(soapPx, soapPy + soap.z * 38);
+        ctx.rotate(soap.angle);
+        ctx.scale(soap.scale, soap.scale);
+
+        const sw = baseR * 0.62;
+        const sh = baseR * 0.42;
+        const sr = baseR * 0.18;
+
+        // Тело мыла (нежно-лазурно-розовый перламутр)
+        const soapGrad = ctx.createLinearGradient(-sw * 0.5, -sh * 0.5, sw * 0.5, sh * 0.5);
+        soapGrad.addColorStop(0, '#f0f9ff');
+        soapGrad.addColorStop(0.35, '#bae6fd');
+        soapGrad.addColorStop(0.7, '#e0f2fe');
+        soapGrad.addColorStop(1, '#7dd3fc');
+        ctx.fillStyle = soapGrad;
+        ctx.beginPath();
+        ctx.roundRect(-sw * 0.5, -sh * 0.5, sw, sh, sr);
+        ctx.fill();
+
+        // Выемка/ободок сверху
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(-sw * 0.38, -sh * 0.34, sw * 0.76, sh * 0.68, sr * 0.7);
+        ctx.stroke();
+
+        // Яркий мокрый блик на мыле (двигается от наклона!)
+        ctx.fillStyle = 'rgba(255,255,255,0.72)';
+        ctx.beginPath();
+        ctx.ellipse(-sw * 0.16 - handTiltX * 10, -sh * 0.18 - handTiltY * 8, sw * 0.22, sh * 0.14, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+
+        // Пузырьки пены поверх
+        bubbles.forEach((b) => {
+          ctx.strokeStyle = `rgba(255, 255, 255, ${b.life * 0.75})`;
+          ctx.fillStyle = `rgba(224, 242, 254, ${b.life * 0.32})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(b.x * baseR, b.y * baseR, b.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+
+        ctx.restore();
+      }
+
+      // Первый кадр фона
+      drawScene();
+    })();
+  </script>
+</body>
+</html>
